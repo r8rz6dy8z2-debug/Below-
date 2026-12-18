@@ -1,6 +1,6 @@
 
 import * as THREE from 'three';
-
+import { setupAtmosphere } from './atmosphere.js';
 // ============================================================
 // BELOW — VERSION 0.3
 // Brighter industrial environment + animated humanoid
@@ -244,7 +244,7 @@ for (let i = 0; i < 7; i++) {
   scene.add(light);
   practicalLights.push(light);
 }
-
+const updateAtmosphere = setupAtmosphere({ scene, renderer, environment, concrete, concreteDark });
 // ============================================================
 // HUMANOID CHARACTER
 // ============================================================
@@ -516,8 +516,8 @@ function physics(delta) {
 let animationTime = 0;
 
 function animateCharacter(delta) {
+  updateAtmosphere(px, delta);
   animationTime += delta;
-
   const speed = Math.abs(vx);
   const moving = speed > 0.12;
   const runBlend = THREE.MathUtils.clamp((speed - 1.7) / 0.9, 0, 1);
