@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<title>BELOW</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#999;font:16px system-ui;display:flex;align-items:center;justify-content:center;text-align:center}
+</style></head>
+<body><div><h1>BELOW</h1><p id="s">…</p></div>
+<script>
+const s=document.getElementById('s');
+function m(){s.textContent='Version 0.1 – '+(navigator.onLine?'en ligne':'hors ligne')}
+addEventListener('online',m);addEventListener('offline',m);m();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
