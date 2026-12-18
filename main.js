@@ -1,56 +1,247 @@
 
 import * as THREE from 'three';
 
-// BELOW — prototype character animation pass.
-// Keeps the existing swipe controls, movement physics, level geometry and camera behavior.
+// ============================================================
+// BELOW — VERSION 0.2
+// Industrial environment + procedural humanoid + animations
+// Controls preserved: drag left half to move, tap right to jump.
+// ============================================================
 
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({
+  antialias: false,
+  powerPreference: 'high-performance'
+});
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.85;
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x070707);
-scene.fog = new THREE.FogExp2(0x070707, 0.06);
-const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+scene.background = new THREE.Color(0x080909);
+scene.fog = new THREE.FogExp2(0x080909, 0.027);
 
-const material = (color, roughness = 0.96) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.02 });
+const camera = new THREE.PerspectiveCamera(
+  38, window.innerWidth / window.innerHeight, 0.1, 120
+);
+
+const clock = new THREE.Clock();
 const solids = [];
-const box = (w, h, d, x, y, z, color, solid) => {
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material(color));
+
+const mat = (color, roughness = 0.85, metalness = 0.15) =>
+  new THREE.MeshStandardMaterial({ color, roughness, metalness });
+
+const concrete = mat(0x292a29, 0.98, 0.02);
+const concreteDark = mat(0x151716, 0.96, 0.02);
+const steel = mat(0x343838, 0.65, 0.55);
+const steelDark = mat(0x171b1b, 0.72, 0.5);
+const rust = mat(0x302a25, 0.9, 0.25);
+const black = mat(0x080a0a, 0.9, 0.05);
+const lightMat = new THREE.MeshBasicMaterial({ color: 0xb9c0bd });
+
+// ============================================================
+// GEOMETRY HELPERS
+// ============================================================
+
+function addBox(parent, w, h, d, x, y, z, material, cast = true) {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(w, h, d), material
+  );
+  mesh.position.set(x, y, z);
+  mesh.castShadow = cast;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function addCylinder(parent, radius, length, x, y, z, material, axis = 'x') {
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, length, 12),
+    material
+  );
+  if (axis === 'x') mesh.rotation.z = Math.PI / 2;
+  if (axis === 'z') mesh.rotation.x = Math.PI / 2;
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  scene.add(mesh);
-  if (solid) solids.push({ a: x - w / 2, b: x + w / 2, c: y - h / 2, d: y + h / 2 });
+  parent.add(mesh);
   return mesh;
-};
-
-// Level blockout.
-box(80, 1, 6, 20, -0.5, 0, 0x2a2a2a, true);
-box(80, 12, 0.5, 20, 5, -3, 0x1c1c1c);
-for (let i = 0; i < 14; i++) {
-  const h = 1 + (i % 4) * 0.8;
-  const solid = (i % 4) < 2;
-  box(1 + (i % 3) * 0.4, h, 0.8, 4 + i * 3.1, h / 2, solid ? 0.5 : -1.4, 0x3a3a3a, solid);
 }
-for (let i = 0; i < 10; i++) box(0.5, 9, 0.5, 2 + i * 5, 4.5, -2.5, 0x111111);
 
-// Procedural humanoid character.
+function addBeam(parent, start, end, radius, material) {
+  const a = new THREE.Vector3(...start);
+  const b = new THREE.Vector3(...end);
+  const direction = new THREE.Vector3().subVectors(b, a);
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, direction.length(), 8),
+    material
+  );
+  mesh.position.copy(a).add(b).multiplyScalar(0.5);
+  mesh.quaternion.setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0), direction.normalize()
+  );
+  mesh.castShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+// ============================================================
+// INDUSTRIAL ENVIRONMENT
+// ============================================================
+
+const environment = new THREE.Group();
+scene.add(environment);
+
+// Main floor
+addBox(environment, 110, 0.5, 12, 45, -0.25, 0, concrete);
+solids.push({ a: -100, b: 110, c: -0.5, d: 0 });
+
+// Rear wall
+addBox(environment, 110, 16, 0.6, 45, 7.5, -4.5, concreteDark);
+
+// Wall reinforcement panels
+for (let i = 0; i < 18; i++) {
+  const x = i * 6 - 2;
+  addBox(environment, 0.22, 14, 0.25, x, 7, -4.12, steelDark);
+}
+
+// Large structural columns
+for (let i = 0; i < 15; i++) {
+  const x = i * 7 - 1;
+  addBox(environment, 0.65, 12, 0.85, x, 6, -2.7, steelDark);
+  addBox(environment, 1.5, 0.25, 1.2, x, 11.9, -2.7, steel);
+  addBox(environment, 1.2, 0.2, 1.1, x, 0.15, -2.7, steel);
+}
+
+// Ceiling girders
+for (let i = 0; i < 14; i++) {
+  const x = i * 7;
+  addBox(environment, 0.25, 0.35, 6, x, 11.6, -0.5, steel);
+  addBox(environment, 7, 0.22, 0.25, x + 3.5, 12, -2.5, steelDark);
+}
+
+// Overhead pipes
+addCylinder(environment, 0.18, 105, 45, 9.4, -2.9, steelDark);
+addCylinder(environment, 0.11, 105, 45, 9.9, -3.4, rust);
+addCylinder(environment, 0.08, 105, 45, 8.9, -3.1, steel);
+
+for (let i = 0; i < 18; i++) {
+  const x = i * 6 - 2;
+  addCylinder(environment, 0.045, 2.2, x, 10.1, -3.4, steel);
+}
+
+// Cable trays
+addBox(environment, 105, 0.12, 0.65, 45, 7.8, -3.4, steelDark);
+addBox(environment, 105, 0.12, 0.65, 45, 7.4, -3.4, steelDark);
+
+// Industrial tanks in the background
+for (let i = 0; i < 4; i++) {
+  const x = 10 + i * 24;
+  const tank = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.15, 1.15, 4.5, 20),
+    steelDark
+  );
+  tank.position.set(x, 2.25, -3.5);
+  tank.castShadow = true;
+  environment.add(tank);
+
+  addCylinder(environment, 1.15, 0.12, x, 4.5, -3.5, steelDark, 'y');
+  addCylinder(environment, 1.15, 0.12, x, 0.1, -3.5, steelDark, 'y');
+
+  addBox(environment, 2.6, 0.16, 1.5, x, 0.12, -2.7, steel);
+  addCylinder(environment, 0.12, 2.5, x + 1.2, 1.2, -3.5, rust);
+}
+
+// Walkways and railings in the distance
+for (let i = 0; i < 5; i++) {
+  const x = 12 + i * 20;
+
+  addBox(environment, 8, 0.2, 2, x, 4.2, -1.7, steelDark);
+  addBox(environment, 8, 0.12, 0.12, x, 5.2, -2.5, steel);
+  addBox(environment, 0.12, 1, 0.12, x - 4, 4.7, -2.5, steel);
+  addBox(environment, 0.12, 1, 0.12, x + 4, 4.7, -2.5, steel);
+
+  for (let j = 0; j < 5; j++) {
+    addBox(environment, 0.12, 0.8, 0.12, x - 3.2 + j * 1.6, 4.7, -2.5, steel);
+  }
+}
+
+// Floor details: maintenance strips and rails
+for (let i = 0; i < 25; i++) {
+  const x = i * 4;
+  addBox(environment, 0.035, 0.015, 8, x, 0.012, 0, steelDark, false);
+}
+
+// A few large industrial machines in the distance
+for (let i = 0; i < 5; i++) {
+  const x = 18 + i * 17;
+  addBox(environment, 3.2, 2.2, 2.5, x, 1.1, -2.1, steelDark);
+  addBox(environment, 2.5, 0.22, 2.2, x, 2.3, -2.1, steel);
+  addCylinder(environment, 0.48, 0.35, x, 1.2, -0.75, steelDark, 'z');
+  addCylinder(environment, 0.3, 0.12, x, 1.2, -0.52, rust, 'z');
+}
+
+// Foreground machinery silhouettes
+for (let i = 0; i < 6; i++) {
+  const x = 8 + i * 15;
+  addBox(environment, 2.2, 1.6, 0.8, x, 0.8, 2.2, black);
+  addCylinder(environment, 0.52, 0.5, x, 0.9, 1.7, steelDark, 'z');
+}
+
+// ============================================================
+// INDUSTRIAL LIGHTING
+// ============================================================
+
+scene.add(new THREE.AmbientLight(0x89908d, 0.25));
+
+const mainLight = new THREE.DirectionalLight(0x9ca5a2, 1.15);
+mainLight.position.set(-5, 10, 7);
+mainLight.castShadow = true;
+mainLight.shadow.mapSize.set(1024, 1024);
+mainLight.shadow.camera.left = -18;
+mainLight.shadow.camera.right = 18;
+mainLight.shadow.camera.top = 15;
+mainLight.shadow.camera.bottom = -10;
+scene.add(mainLight);
+
+const practicalLights = [];
+
+for (let i = 0; i < 7; i++) {
+  const x = 5 + i * 15;
+
+  const lamp = addBox(
+    environment, 1.2, 0.08, 0.35,
+    x, 10.9, -1.5, lightMat, false
+  );
+
+  const light = new THREE.PointLight(0xc0c7c3, 26, 13, 2);
+  light.position.set(x, 10.5, -1.2);
+  scene.add(light);
+  practicalLights.push(light);
+}
+
+// ============================================================
+// CHARACTER — PROCEDURAL HUMANOID
+// ============================================================
+
 const character = new THREE.Group();
 scene.add(character);
+
 const body = new THREE.Group();
 character.add(body);
 
-const darkCloth = material(0x090909);
-const darkerCloth = material(0x050505);
-const bootMat = material(0x020202);
-const jointMat = material(0x080808);
+const cloth = mat(0x101212, 0.95, 0.02);
+const clothDark = mat(0x080a0a, 0.96, 0.02);
+const skinShadow = mat(0x171918, 1, 0);
+const boots = mat(0x050606, 0.85, 0.05);
 
-function capsulePart(parent, radius, length, mat, x, y, z) {
-  const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 4, 8), mat);
+function capsule(parent, radius, length, material, x, y, z) {
+  const mesh = new THREE.Mesh(
+    new THREE.CapsuleGeometry(radius, length, 4, 8),
+    material
+  );
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -58,289 +249,409 @@ function capsulePart(parent, radius, length, mat, x, y, z) {
   return mesh;
 }
 
-function spherePart(parent, rx, ry, rz, mat, x, y, z) {
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), mat);
-  mesh.scale.set(rx, ry, rz);
+function sphere(parent, x, y, z, sx, sy, sz, material) {
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 12, 10),
+    material
+  );
   mesh.position.set(x, y, z);
+  mesh.scale.set(sx, sy, sz);
   mesh.castShadow = true;
   parent.add(mesh);
   return mesh;
 }
 
-function limb(parent, upperLength, lowerLength, radius, mat, z) {
+// Torso
+capsule(body, 0.23, 0.48, cloth, 0, 1.05, 0);
+sphere(body, 0, 1.31, 0, 0.27, 0.15, 0.16, cloth);
+sphere(body, 0, 0.77, 0, 0.23, 0.13, 0.15, clothDark);
+
+// Neck and head
+capsule(body, 0.075, 0.12, skinShadow, 0, 1.48, 0);
+sphere(body, 0, 1.68, 0, 0.145, 0.19, 0.14, clothDark);
+
+// Hood / collar
+sphere(body, 0, 1.69, -0.025, 0.16, 0.18, 0.145, cloth);
+
+// Limb construction
+function createLimb(parent, x, y, z, upperLength, lowerLength, radius, material, foot) {
   const pivot = new THREE.Group();
+  pivot.position.set(x, y, z);
   parent.add(pivot);
-  capsulePart(pivot, radius, upperLength - radius * 2, mat, 0, -upperLength / 2, z);
-  spherePart(pivot, radius * 1.02, radius * 1.02, radius * 1.02, jointMat, 0, -upperLength, z);
+
+  capsule(
+    pivot, radius, upperLength - radius * 2,
+    material, 0, -upperLength / 2, 0
+  );
+
+  sphere(
+    pivot, 0, -upperLength, 0,
+    radius * 1.05, radius * 1.05, radius * 1.05,
+    skinShadow
+  );
+
   const lower = new THREE.Group();
   lower.position.y = -upperLength;
   pivot.add(lower);
-  capsulePart(lower, radius * 0.88, lowerLength - radius * 1.7, mat, 0, -lowerLength / 2, 0);
-  return { pivot, lower, upperLength, lowerLength, radius, z };
+
+  capsule(
+    lower, radius * 0.85,
+    lowerLength - radius * 1.7,
+    material, 0, -lowerLength / 2, 0
+  );
+
+  if (foot) {
+    addBox(lower, 0.24, 0.12, 0.18, 0.04, -lowerLength + 0.06, 0.035, boots);
+  }
+
+  return { pivot, lower };
 }
 
-// Torso and head.
-capsulePart(body, 0.235, 0.55, darkCloth, 0, 1.02, 0);
-spherePart(body, 0.155, 0.19, 0.15, darkerCloth, 0.015, 1.56, 0);
-spherePart(body, 0.29, 0.16, 0.17, darkCloth, 0, 1.29, 0);
-spherePart(body, 0.22, 0.14, 0.145, darkerCloth, 0, 0.72, 0);
+const leftArm = createLimb(body, 0.23, 1.28, 0.1, 0.39, 0.37, 0.075, cloth, false);
+const rightArm = createLimb(body, -0.23, 1.28, -0.1, 0.39, 0.37, 0.075, clothDark, false);
 
-const leftArm = limb(body, 0.39, 0.36, 0.085, darkCloth, 0.13);
-leftArm.pivot.position.set(0.22, 1.27, 0.13);
+const leftLeg = createLimb(body, 0.12, 0.69, 0.1, 0.36, 0.35, 0.095, cloth, true);
+const rightLeg = createLimb(body, -0.12, 0.69, -0.1, 0.36, 0.35, 0.095, clothDark, true);
 
-const rightArm = limb(body, 0.39, 0.36, 0.085, darkerCloth, -0.13);
-rightArm.pivot.position.set(-0.22, 1.27, -0.13);
+// Small clothing details
+addBox(body, 0.38, 0.035, 0.28, 0, 0.98, 0, black);
+addBox(body, 0.12, 0.22, 0.025, 0, 1.12, 0.19, steelDark);
 
-const leftLeg = limb(body, 0.34, 0.34, 0.105, darkCloth, 0.12);
-leftLeg.pivot.position.set(0.115, 0.68, 0.12);
-
-const rightLeg = limb(body, 0.34, 0.34, 0.105, darkerCloth, -0.12);
-rightLeg.pivot.position.set(-0.115, 0.68, -0.12);
-
-function addBoot(leg, z) {
-  const boot = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.12, 0.16), bootMat);
-  boot.position.set(0.045, -leg.lowerLength + 0.06, z);
-  boot.castShadow = true;
-  leg.lower.add(boot);
-}
-
-addBoot(leftLeg, 0.02);
-addBoot(rightLeg, -0.02);
-
-// Contact shadow.
-const shadow = new THREE.Mesh(
-  new THREE.CircleGeometry(0.38, 20),
+// Character ground shadow
+const characterShadow = new THREE.Mesh(
+  new THREE.CircleGeometry(0.48, 24),
   new THREE.MeshBasicMaterial({
     color: 0x000000,
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.6,
     depthWrite: false
   })
 );
-shadow.rotation.x = -Math.PI / 2;
-shadow.position.set(0, 0.012, 0.45);
-scene.add(shadow);
+characterShadow.rotation.x = -Math.PI / 2;
+characterShadow.position.set(0, 0.015, 0.5);
+scene.add(characterShadow);
 
-scene.add(new THREE.AmbientLight(0x888888, 0.35));
+// ============================================================
+// COLLISION PLATFORMS
+// ============================================================
 
-const spot = new THREE.SpotLight(0xdddddd, 400, 30, 0.55, 1, 2);
-spot.castShadow = true;
-spot.shadow.mapSize.set(512, 512);
-scene.add(spot, spot.target);
+// Main floor is already in solids.
+// Raised platforms for future exploration.
+function platform(x, width, height) {
+  addBox(
+    environment, width, 0.3, 2.5,
+    x, height - 0.15, 0,
+    steelDark
+  );
+  solids.push({
+    a: x - width / 2,
+    b: x + width / 2,
+    c: height - 0.3,
+    d: height
+  });
+}
 
-const cone = new THREE.Mesh(
-  new THREE.ConeGeometry(3, 8, 24, 1, true),
-  new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    opacity: 0.05,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide
-  })
-);
-scene.add(cone);
+// Keep platforms away from the initial starting point.
+platform(23, 5, 1.4);
+platform(35, 4, 2.4);
+platform(51, 6, 1.4);
 
-// Controls.
-let dir = 0, bufferJump = 0, coyote = 0;
+// ============================================================
+// TOUCH CONTROLS — SAME GESTURE SYSTEM
+// ============================================================
+
+let direction = 0;
+let jumpBuffer = 0;
+let coyoteTime = 0;
 const pointers = new Map();
+
+let px = 0;
+let py = 0.02;
+let vx = 0;
+let vy = 0;
+let grounded = false;
 
 window.addEventListener('pointerdown', event => {
   const left = event.clientX < window.innerWidth / 2;
-  pointers.set(event.pointerId, { left, x0: event.clientX });
-  if (!left) bufferJump = 0.12;
+
+  pointers.set(event.pointerId, {
+    left,
+    startX: event.clientX
+  });
+
+  if (!left) jumpBuffer = 0.14;
 });
 
 window.addEventListener('pointermove', event => {
   const pointer = pointers.get(event.pointerId);
+
   if (pointer && pointer.left) {
-    const dx = event.clientX - pointer.x0;
-    dir = Math.abs(dx) < 8 ? 0 : Math.max(-1, Math.min(1, dx / 40));
+    const dx = event.clientX - pointer.startX;
+    direction = Math.abs(dx) < 8
+      ? 0
+      : THREE.MathUtils.clamp(dx / 40, -1, 1);
   }
 });
 
-const endPointer = event => {
+function endPointer(event) {
   const pointer = pointers.get(event.pointerId);
   if (!pointer) return;
+
   pointers.delete(event.pointerId);
-  if (pointer.left) dir = 0;
-  else if (velocityY > 3) velocityY *= 0.5;
-};
+
+  if (pointer.left) direction = 0;
+  else if (vy > 3) vy *= 0.5;
+}
 
 window.addEventListener('pointerup', endPointer);
 window.addEventListener('pointercancel', endPointer);
 
-window.addEventListener('resize', () => {
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-});
+// ============================================================
+// PHYSICS
+// ============================================================
 
-// Physics.
-const halfWidth = 0.3;
-const totalHeight = 1.5;
+const halfWidth = 0.25;
+const characterHeight = 1.78;
 
-let px = 0, py = 0.05, velocityX = 0, velocityY = 0, grounded = false;
+function collides(s) {
+  return (
+    px + halfWidth > s.a &&
+    px - halfWidth < s.b &&
+    py + characterHeight > s.c &&
+    py < s.d - 0.001
+  );
+}
 
-const hit = solid =>
-  px + halfWidth > solid.a &&
-  px - halfWidth < solid.b &&
-  py + totalHeight > solid.c &&
-  py < solid.d - 0.001;
+function physics(delta) {
+  const targetSpeed = direction * 2.7;
 
-function step(delta) {
-  const targetVelocity = dir * 2.6;
-  velocityX += (targetVelocity - velocityX) *
-    Math.min(1, (targetVelocity !== 0 ? 12 : 16) * delta);
+  vx += (targetSpeed - vx) *
+    Math.min(1, (direction !== 0 ? 12 : 16) * delta);
 
-  velocityY -= 22 * delta;
-  px += velocityX * delta;
+  vy -= 22 * delta;
 
-  for (const solid of solids) {
-    if (hit(solid)) {
-      if (velocityX > 0) px = solid.a - halfWidth;
-      else if (velocityX < 0) px = solid.b + halfWidth;
-      velocityX = 0;
+  px += vx * delta;
+
+  for (const s of solids) {
+    if (collides(s)) {
+      if (vx > 0) px = s.a - halfWidth;
+      else if (vx < 0) px = s.b + halfWidth;
+      vx = 0;
     }
   }
 
-  py += velocityY * delta;
+  py += vy * delta;
   grounded = false;
 
-  for (const solid of solids) {
-    if (hit(solid)) {
-      if (velocityY <= 0) {
-        py = solid.d;
+  for (const s of solids) {
+    if (collides(s)) {
+      if (vy <= 0) {
+        py = s.d;
         grounded = true;
       } else {
-        py = solid.c - totalHeight;
+        py = s.c - characterHeight;
       }
-      velocityY = 0;
+      vy = 0;
     }
   }
 
-  coyote = grounded ? 0.1 : coyote - delta;
-  bufferJump -= delta;
+  coyoteTime = grounded ? 0.11 : coyoteTime - delta;
+  jumpBuffer -= delta;
 
-  if (bufferJump > 0 && coyote > 0) {
-    velocityY = 9.5;
-    bufferJump = 0;
-    coyote = 0;
+  if (jumpBuffer > 0 && coyoteTime > 0) {
+    vy = 9.2;
+    jumpBuffer = 0;
+    coyoteTime = 0;
     grounded = false;
   }
 
   if (py < -8) {
     px = 0;
-    py = 0.05;
-    velocityX = 0;
-    velocityY = 0;
+    py = 0.02;
+    vx = 0;
+    vy = 0;
   }
 }
 
-// Animation system.
+// ============================================================
+// ANIMATION SYSTEM
+// ============================================================
+
 let animationTime = 0;
-const lerp = THREE.MathUtils.lerp;
 
 function animateCharacter(delta) {
   animationTime += delta;
 
-  const horizontalSpeed = Math.abs(velocityX);
-  const moving = horizontalSpeed > 0.12;
-  const runBlend = THREE.MathUtils.clamp((horizontalSpeed - 1.65) / 0.9, 0, 1);
-  const moveBlend = THREE.MathUtils.clamp(horizontalSpeed / 2.6, 0, 1);
+  const speed = Math.abs(vx);
+  const moving = speed > 0.12;
+  const runBlend = THREE.MathUtils.clamp((speed - 1.7) / 0.9, 0, 1);
+  const moveBlend = THREE.MathUtils.clamp(speed / 2.7, 0, 1);
   const airborne = !grounded;
 
-  const cycleSpeed = 5.2 + horizontalSpeed * 3.1;
-  const phase = animationTime * cycleSpeed;
+  const phase = animationTime * (5.5 + speed * 3);
   const stride = Math.sin(phase);
   const bounce = Math.abs(Math.cos(phase * 2));
 
-  // Idle breathing.
-  const idleBreath = Math.sin(animationTime * 1.7) * 0.012;
-  body.position.y = idleBreath + (moving && grounded ? bounce * 0.018 * moveBlend : 0);
+  // Idle breathing and body movement
+  const breathing = Math.sin(animationTime * 1.7) * 0.012;
+  body.position.y = breathing +
+    (moving && grounded ? bounce * 0.018 * moveBlend : 0);
 
   body.rotation.z = moving && grounded
-    ? -Math.sign(velocityX || 1) * 0.035 * moveBlend
+    ? -Math.sign(vx) * 0.035 * moveBlend
     : Math.sin(animationTime * 0.8) * 0.008;
 
-  body.scale.y = 0.86 * (1 + Math.sin(animationTime * 1.7) * 0.006);
-
+  // Jump pose
   if (airborne) {
-    const rising = velocityY > 0;
+    const rising = vy > 0;
+    const blend = Math.min(1, delta * 10);
 
-    leftLeg.pivot.rotation.z = lerp(leftLeg.pivot.rotation.z, rising ? -0.42 : 0.28, Math.min(1, delta * 10));
-    rightLeg.pivot.rotation.z = lerp(rightLeg.pivot.rotation.z, rising ? 0.38 : -0.22, Math.min(1, delta * 10));
+    leftLeg.pivot.rotation.z = THREE.MathUtils.lerp(
+      leftLeg.pivot.rotation.z, rising ? -0.4 : 0.25, blend
+    );
 
-    leftLeg.lower.rotation.z = lerp(leftLeg.lower.rotation.z, -0.25, Math.min(1, delta * 8));
-    rightLeg.lower.rotation.z = lerp(rightLeg.lower.rotation.z, -0.18, Math.min(1, delta * 8));
+    rightLeg.pivot.rotation.z = THREE.MathUtils.lerp(
+      rightLeg.pivot.rotation.z, rising ? 0.35 : -0.2, blend
+    );
 
-    leftArm.pivot.rotation.z = lerp(leftArm.pivot.rotation.z, 0.65, Math.min(1, delta * 8));
-    rightArm.pivot.rotation.z = lerp(rightArm.pivot.rotation.z, -0.65, Math.min(1, delta * 8));
+    leftLeg.lower.rotation.z = THREE.MathUtils.lerp(
+      leftLeg.lower.rotation.z, -0.25, blend
+    );
 
-    leftArm.lower.rotation.z = lerp(leftArm.lower.rotation.z, -0.25, Math.min(1, delta * 8));
-    rightArm.lower.rotation.z = lerp(rightArm.lower.rotation.z, 0.25, Math.min(1, delta * 8));
+    rightLeg.lower.rotation.z = THREE.MathUtils.lerp(
+      rightLeg.lower.rotation.z, -0.2, blend
+    );
+
+    leftArm.pivot.rotation.z = THREE.MathUtils.lerp(
+      leftArm.pivot.rotation.z, 0.65, blend
+    );
+
+    rightArm.pivot.rotation.z = THREE.MathUtils.lerp(
+      rightArm.pivot.rotation.z, -0.65, blend
+    );
+
   } else {
-    const legSwing = stride * 0.48 * moveBlend;
+    // Walking and running
+    const swing = stride * 0.48 * moveBlend;
+    const blend = Math.min(1, delta * 14);
 
-    leftLeg.pivot.rotation.z = lerp(leftLeg.pivot.rotation.z, legSwing, Math.min(1, delta * 14));
-    rightLeg.pivot.rotation.z = lerp(rightLeg.pivot.rotation.z, -legSwing, Math.min(1, delta * 14));
+    leftLeg.pivot.rotation.z = THREE.MathUtils.lerp(
+      leftLeg.pivot.rotation.z, swing, blend
+    );
 
-    leftLeg.lower.rotation.z = lerp(leftLeg.lower.rotation.z, Math.max(0, -stride) * 0.65 * moveBlend, Math.min(1, delta * 12));
-    rightLeg.lower.rotation.z = lerp(rightLeg.lower.rotation.z, Math.max(0, stride) * 0.65 * moveBlend, Math.min(1, delta * 12));
+    rightLeg.pivot.rotation.z = THREE.MathUtils.lerp(
+      rightLeg.pivot.rotation.z, -swing, blend
+    );
+
+    leftLeg.lower.rotation.z = THREE.MathUtils.lerp(
+      leftLeg.lower.rotation.z,
+      Math.max(0, -stride) * 0.6 * moveBlend,
+      blend
+    );
+
+    rightLeg.lower.rotation.z = THREE.MathUtils.lerp(
+      rightLeg.lower.rotation.z,
+      Math.max(0, stride) * 0.6 * moveBlend,
+      blend
+    );
 
     const armSwing = stride * (0.32 + runBlend * 0.18) * moveBlend;
 
-    leftArm.pivot.rotation.z = lerp(leftArm.pivot.rotation.z, -armSwing - 0.04, Math.min(1, delta * 12));
-    rightArm.pivot.rotation.z = lerp(rightArm.pivot.rotation.z, armSwing - 0.04, Math.min(1, delta * 12));
+    leftArm.pivot.rotation.z = THREE.MathUtils.lerp(
+      leftArm.pivot.rotation.z, -armSwing - 0.04, blend
+    );
 
-    leftArm.lower.rotation.z = lerp(leftArm.lower.rotation.z, -0.12 - runBlend * 0.2, Math.min(1, delta * 12));
-    rightArm.lower.rotation.z = lerp(rightArm.lower.rotation.z, -0.12 - runBlend * 0.2, Math.min(1, delta * 12));
+    rightArm.pivot.rotation.z = THREE.MathUtils.lerp(
+      rightArm.pivot.rotation.z, armSwing - 0.04, blend
+    );
+
+    leftArm.lower.rotation.z = THREE.MathUtils.lerp(
+      leftArm.lower.rotation.z, -0.12 - runBlend * 0.2, blend
+    );
+
+    rightArm.lower.rotation.z = THREE.MathUtils.lerp(
+      rightArm.lower.rotation.z, -0.12 - runBlend * 0.2, blend
+    );
   }
 
-  // Facing direction and shadow.
-  const facing = velocityX < -0.08 ? -1 : 1;
-  character.scale.x = lerp(character.scale.x, facing, Math.min(1, delta * 12));
+  // Character facing direction
+  const facing = vx < -0.08 ? -1 : 1;
+  character.scale.x = THREE.MathUtils.lerp(
+    character.scale.x, facing, Math.min(1, delta * 12)
+  );
 
-  body.rotation.x = 0;
-  body.rotation.z += moving && grounded ? -runBlend * 0.025 : 0;
+  // Ground shadow reacts to jumping
+  characterShadow.position.x = px;
+  characterShadow.material.opacity = grounded
+    ? 0.6
+    : Math.max(0.15, 0.6 - Math.abs(py) * 0.04);
 
-  shadow.position.x = px;
-  shadow.material.opacity = grounded ? 0.58 : Math.max(0.18, 0.58 - Math.abs(py) * 0.025);
-  shadow.scale.setScalar(grounded ? 1 : Math.max(0.55, 1 - Math.abs(py) * 0.06));
+  const shadowScale = grounded
+    ? 1
+    : Math.max(0.5, 1 - Math.abs(py) * 0.07);
+
+  characterShadow.scale.setScalar(shadowScale);
 }
 
-// Main loop.
-const fps = document.getElementById('s');
-const clock = new THREE.Clock();
-let frameCount = 0, elapsed = 0;
+// ============================================================
+// CAMERA
+// ============================================================
 
-renderer.setAnimationLoop(() => {
-  const delta = Math.min(clock.getDelta(), 0.05);
-
-  step(delta);
-  character.position.set(px, py, 0.5);
-  animateCharacter(delta);
-
-  spot.position.set(px - 1, 8, 2);
-  spot.target.position.set(px, 0, 0);
-  cone.position.set(px - 0.5, 4, 1);
+function updateCamera(delta) {
+  const targetX = px + vx * 0.22;
 
   camera.position.x +=
-    (px + velocityX * 0.25 - camera.position.x) *
-    Math.min(1, 3 * delta);
+    (targetX - camera.position.x) * Math.min(1, 3 * delta);
 
-  camera.position.y = 2.2;
-  camera.position.z = 12;
-  camera.lookAt(camera.position.x, 1.2, 0);
+  camera.position.y = 2.5 + Math.min(0.4, py * 0.04);
+  camera.position.z = 15;
+
+  camera.lookAt(camera.position.x, 1.5, 0);
+}
+
+// ============================================================
+// RESIZE
+// ============================================================
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ============================================================
+// MAIN LOOP
+// ============================================================
+
+const fpsDisplay = document.getElementById('s');
+let frameCount = 0;
+let fpsTime = 0;
+
+renderer.setAnimationLoop(() => {
+  const delta = Math.min(clock.getDelta(), 0.04);
+
+  physics(delta);
+
+  character.position.set(px, py, 0.5);
+
+  animateCharacter(delta);
+  updateCamera(delta);
+
+  // Industrial lights follow the camera area.
+  for (let i = 0; i < practicalLights.length; i++) {
+    practicalLights[i].intensity =
+      22 + Math.sin(clock.elapsedTime * 1.5 + i) * 2;
+  }
 
   renderer.render(scene, camera);
 
   frameCount++;
-  elapsed += delta;
+  fpsTime += delta;
 
-  if (fps && elapsed >= 1) {
-    fps.textContent = frameCount + ' fps';
+  if (fpsDisplay && fpsTime >= 1) {
+    fpsDisplay.textContent = frameCount + ' FPS';
     frameCount = 0;
-    elapsed = 0;
+    fpsTime = 0;
   }
 });
+
